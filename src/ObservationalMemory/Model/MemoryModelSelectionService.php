@@ -28,9 +28,9 @@ final readonly class MemoryModelSelectionService
         #[Autowire('%env(default::ZAI_API_KEY)%')]
         #[\SensitiveParameter]
         private ?string $zaiApiKey = null,
-        #[Autowire('%env(default::VLLM_API_KEY)%')]
+        #[Autowire('%env(default::RUNPOD_API_KEY)%')]
         #[\SensitiveParameter]
-        private ?string $vllmApiKey = null,
+        private ?string $runpodApiKey = null,
         #[Autowire('%env(default::INKLING_API_KEY)%')]
         #[\SensitiveParameter]
         private ?string $inklingApiKey = null,
@@ -147,7 +147,7 @@ final readonly class MemoryModelSelectionService
         $key = match ($keyEnv) {
             MemoryModelCatalog::ENV_OPENCODE_API_KEY => $this->opencodeApiKey,
             MemoryModelCatalog::ENV_ZAI_API_KEY => $this->zaiApiKey,
-            MemoryModelCatalog::ENV_VLLM_API_KEY => $this->vllmApiKey,
+            MemoryModelCatalog::ENV_RUNPOD_API_KEY => $this->runpodApiKey,
             MemoryModelCatalog::ENV_INKLING_API_KEY => $this->inklingApiKey,
             default => null,
         };

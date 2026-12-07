@@ -12,7 +12,7 @@ enum MemoryModelProvider: string
     case LlamaCpp = 'llama_cpp';
     case OpencodeGo = 'opencode-go';
     case Zai = 'zai';
-    case Vllm = 'vllm';
+    case Runpod = 'runpod';
     case Hyperinkling = 'hyperinkling';
 
     public function label(): string
@@ -21,7 +21,7 @@ enum MemoryModelProvider: string
             self::LlamaCpp => 'Local llama.cpp',
             self::OpencodeGo => 'OpenCode Go',
             self::Zai => 'Z.ai',
-            self::Vllm => 'vLLM',
+            self::Runpod => 'RunPod',
             self::Hyperinkling => 'Inkling (vLLM)',
         };
     }
@@ -30,7 +30,7 @@ enum MemoryModelProvider: string
     {
         return match ($this) {
             self::LlamaCpp => false,
-            self::OpencodeGo, self::Zai, self::Vllm, self::Hyperinkling => true,
+            self::OpencodeGo, self::Zai, self::Runpod, self::Hyperinkling => true,
         };
     }
 }

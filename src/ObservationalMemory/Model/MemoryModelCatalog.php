@@ -8,15 +8,17 @@ namespace App\ObservationalMemory\Model;
  * Fixed OM provider/model catalog for EasyAdmin and runtime resolution.
  *
  * OpenCode Go IDs and reasoning levels follow the installed Hatfield catalog; Z.ai exposes GLM 5.3 Flash only.
- * The vLLM Qwen preset is registered only when VLLM_BASE_URL is configured; the vLLM Inkling preset only
+ * The RunPod Qwen4 preset is registered only when RUNPOD_BASE_URL is configured; the Inkling preset only
  * when INKLING_BASE_URL is configured.
  */
 final class MemoryModelCatalog
 {
     public const string LOCAL_PRESET_ID = 'llama_cpp/flash';
-    public const string VLLM_PRESET_ID = 'vllm/Qwen3.8-27B';
+    public const string RUNPOD_PRESET_ID = 'runpod/Qwen/Qwen4-35B-A3B-FP8';
     public const string INKLING_PRESET_ID = 'hyperinkling/inkling-2-mini';
     public const int INKLING_MAX_CONTEXT_WINDOW = 268_544;
+    /** Hatfield-declared context window for the RunPod Qwen4-35B-A3B-FP8 deployment. */
+    public const int RUNPOD_MAX_CONTEXT_WINDOW = 262_144;
 
     /**
      * Hardcoded local llama.cpp context window (tokens). Deliberately not env-overridable.
@@ -33,7 +35,7 @@ final class MemoryModelCatalog
 
     public const string ENV_OPENCODE_API_KEY = 'OPENCODE_API_KEY';
     public const string ENV_ZAI_API_KEY = 'ZAI_API_KEY';
-    public const string ENV_VLLM_API_KEY = 'VLLM_API_KEY';
+    public const string ENV_RUNPOD_API_KEY = 'RUNPOD_API_KEY';
     public const string ENV_INKLING_API_KEY = 'INKLING_API_KEY';
 
     /**
@@ -45,7 +47,7 @@ final class MemoryModelCatalog
         private readonly string $localModel,
         private readonly string $localModelUrl,
         private readonly ?string $localThinkingFormat,
-        private readonly ?string $vllmBaseUrl = null,
+        private readonly ?string $runpodBaseUrl = null,
         private readonly ?string $inklingBaseUrl = null,
     ) {
     }
@@ -112,7 +114,7 @@ final class MemoryModelCatalog
         $museSparkLevels = [MemoryReasoningLevel::Minimal, MemoryReasoningLevel::Low, MemoryReasoningLevel::Medium, MemoryReasoningLevel::High, MemoryReasoningLevel::Xhigh];
         $spaceBunnyLevels = [MemoryReasoningLevel::Low, MemoryReasoningLevel::Medium, MemoryReasoningLevel::High, MemoryReasoningLevel::Xhigh, MemoryReasoningLevel::Max];
         // The server rejects reasoning_effort values other than low, medium and xhigh (its default).
-        $vllmLevels = [MemoryReasoningLevel::Low, MemoryReasoningLevel::Medium, MemoryReasoningLevel::Xhigh];
+        $runpodLevels = [MemoryReasoningLevel::Low, MemoryReasoningLevel::Medium, MemoryReasoningLevel::Xhigh];
         $cloud = [
             new MemoryModelPreset(
                 id: 'opencode-go/deepseek-v4.1-flash',
@@ -191,20 +193,20 @@ final class MemoryModelCatalog
             ),
         ];
 
-        if (null !== $this->vllmBaseUrl && '' !== trim($this->vllmBaseUrl)) {
+        if (null !== $this->runpodBaseUrl && '' !== trim($this->runpodBaseUrl)) {
             $cloud[] = new MemoryModelPreset(
-                id: self::VLLM_PRESET_ID,
-                provider: MemoryModelProvider::Vllm,
-                modelId: 'Qwen3.8-27B',
-                label: 'Qwen3.8 27B',
+                id: self::RUNPOD_PRESET_ID,
+                provider: MemoryModelProvider::Runpod,
+                modelId: 'Qwen/Qwen4-35B-A3B-FP8',
+                label: 'Qwen4 35B A3B FP8',
                 thinkingFormat: MemoryThinkingFormat::ReasoningEffort,
                 defaultContextWindow: self::CLOUD_DEFAULT_CONTEXT_WINDOW,
-                maxContextWindow: self::CLOUD_DEFAULT_CONTEXT_WINDOW,
-                reasoningLevels: $vllmLevels,
+                maxContextWindow: self::RUNPOD_MAX_CONTEXT_WINDOW,
+                reasoningLevels: $runpodLevels,
                 defaultReasoningLevel: MemoryReasoningLevel::Low,
                 supportsTrueOff: false,
-                apiKeyEnv: self::ENV_VLLM_API_KEY,
-                baseUrl: rtrim($this->vllmBaseUrl, '/'),
+                apiKeyEnv: self::ENV_RUNPOD_API_KEY,
+                baseUrl: rtrim($this->runpodBaseUrl, '/'),
             );
         }
 
