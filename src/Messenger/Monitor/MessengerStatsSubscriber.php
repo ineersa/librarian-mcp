@@ -10,7 +10,6 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\Messenger\Event\MessageSentToTransportsEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
-use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageRetriedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageSkipEvent;
@@ -27,8 +26,9 @@ final readonly class MessengerStatsSubscriber implements EventSubscriberInterfac
     {
         return [
             MessageSentToTransportsEvent::class => 'onSent',
+            // Receiving marks the row delivered, which is what the queued count drops on.
+            // Handling only deletes the already-delivered row, so it changes no card.
             WorkerMessageReceivedEvent::class => 'onWorkerMessage',
-            WorkerMessageHandledEvent::class => 'onWorkerMessage',
             // Run after Messenger's retry and failure-transport listeners.
             WorkerMessageFailedEvent::class => ['onFailure', -128],
             WorkerMessageSkipEvent::class => ['onFailure', -128],
@@ -52,7 +52,7 @@ final readonly class MessengerStatsSubscriber implements EventSubscriberInterfac
         }
     }
 
-    public function onWorkerMessage(WorkerMessageReceivedEvent|WorkerMessageHandledEvent|WorkerMessageRetriedEvent $event): void
+    public function onWorkerMessage(WorkerMessageReceivedEvent|WorkerMessageRetriedEvent $event): void
     {
         if (\in_array(MessengerTransport::tryFrom($event->getReceiverName()), MessengerTransport::monitored(), true)) {
             $this->publisher->publish();

@@ -105,7 +105,7 @@ final readonly class MemoryIngestService
             if (0 === $deleted) {
                 return false;
             }
-            MemoryRevision::bumpForProject($connection, (int) $project->id);
+            MemoryRevision::bumpForDeletion($connection, (int) $project->id);
 
             return true;
         });

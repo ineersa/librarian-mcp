@@ -93,6 +93,14 @@ class Project
     public private(set) int $memoryRevision = 0;
 
     /**
+     * Memory revision of the latest session deletion. Incremental indexing removes
+     * deleted memories only while this is ahead of its committed revision.
+     * Set by SQL with the deletion; never set through the ORM.
+     */
+    #[ORM\Column(options: ['default' => 0])]
+    public private(set) int $memoryDeletedRevision = 0;
+
+    /**
      * When the explicit one-time legacy om.sqlite import completed. Null means not imported yet;
      * once set, `app:om:import` refuses another import so memory Librarian deleted stays deleted.
      * Set by SQL in the importer; never set through the ORM.

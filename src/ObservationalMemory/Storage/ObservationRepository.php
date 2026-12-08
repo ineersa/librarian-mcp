@@ -268,6 +268,8 @@ final readonly class ObservationRepository
 
         $this->connection->beginTransaction();
         try {
+            // Bump first: inserted rows carry the revision that makes them visible to indexing.
+            $revision = MemoryRevision::bumpForSession($this->connection, $sessionPk);
             foreach ($observations as $observation) {
                 // PostgreSQL aborts the transaction on a unique violation, so check first
                 // (the per-session lock serializes writers) instead of catching it.
@@ -297,6 +299,7 @@ final readonly class ObservationRepository
                     'observer_model' => $observerModel,
                     'observer_schema_version' => $observerSchemaVersion,
                     'created_at' => $coveredAt,
+                    'memory_revision' => $revision,
                 ]);
             }
 
@@ -316,7 +319,6 @@ final readonly class ObservationRepository
                 'observation_count' => \count($observations),
                 'covered_at' => $coveredAt,
             ]);
-            MemoryRevision::bumpForSession($this->connection, $sessionPk);
 
             $this->connection->commit();
         } catch (UniqueConstraintViolationException $e) {
