@@ -47,7 +47,7 @@ Chunker stays UTF-8 byte-based: 1,200 bytes, overlap 192, at most 80 lines; embe
 
 Application entities:
 
-- `IndexGeneration`: project relation, signature, source identity/path/root binding, active flag, state, scan cursor/round, delta-round and change-tracked flags, committed revision, parent/chunk counts, timestamps, sanitized error
+- `IndexGeneration`: project relation, signature, source identity/path/root binding, active flag, state, scan cursor/round, delta-round flag, committed revision, parent/chunk counts, timestamps, sanitized error
 - `IndexedMemory`: generation relation, canonical kind/ID, content/metadata signature, chunk ID list, last-seen scan round
 
 PostgreSQL migrations are generated into `migrations/postgres` under namespace `DoctrineMigrations\Postgres`. Do not hand-author migration classes or schema SQL. See [runtime validation](indexing-validation.md#development-runtime).
@@ -62,14 +62,14 @@ A round reconciles one revision boundary:
 
 1. Acquire the Symfony project lock
 2. Verify binding / source identity / embedding signature; select or create the generation
-3. Choose the round. A committed, active, change-tracked generation runs a **delta round**: only rows stamped after its committed revision, up to the boundary. Anything else (a new generation, or one whose last full round began before change tracking) runs a **full round** over every canonical row, which marks the generation change-tracked
+3. Choose the round. A committed, active generation whose project has no unstamped rows runs a **delta round**: only rows stamped after its committed revision, up to the boundary. Anything else (a new generation, or any unstamped row in the project) runs a **full round** over every canonical row
 4. Read one bounded batch, then close the read before model or store work. Compare parent signatures; a full round marks unchanged parents seen, a delta round skips them
 5. Embed outside the short write transaction. Upsert/remove store chunks and commit the relational manifest together in one short PostgreSQL transaction
 6. Advance the cursor only after that work succeeds. After traversal, a full round removes unseen parents; a delta round removes parents whose source row no longer exists, only when a deletion is newer than the committed revision. Both work in bounded batches, then publish the committed boundary
 
-Delta rounds make indexing cost proportional to what changed. Full rounds rewrite every parent's seen marker, so they are reserved for building a generation and the first round after change tracking was introduced (rows written before it carry no revision). The one-time legacy import stamps the rows it inserts.
+Delta rounds make indexing cost proportional to what changed. Full rounds rewrite every parent's seen marker, so they are reserved for building a generation and for picking up unstamped rows. After each full-round batch commits, the rows it read that lacked a revision are stamped with the round's boundary, in a separate statement outside the batch's project lock. So rows written before change tracking are stamped once by the first full round, and the project then runs delta rounds. The one-time legacy import stamps the rows it inserts.
 
-Every memory insert must carry its revision: a change-tracked generation never reads unstamped rows again. A new insert path stamps through `MemoryRevision`. Deployments replace all writers before migrating (`prod:up` recreates the containers), so code from before change tracking never writes against the new schema. Writers lock the session row before the project row, the same order as session deletion, so they cannot deadlock with it.
+Every memory insert should carry its revision; new insert paths stamp through `MemoryRevision`. An unstamped row (for example from a worker still running pre-tracking code after the migration) is not lost: it sends the project back to a full round, which indexes and stamps it. Memory writers lock the session row before the project row and the session's other rows, the same order as session deletion, so they cannot deadlock with it.
 
 The deletion sweep reads every parent of the generation (a read-only anti-join, no writes) until nothing is missing, so a deletion costs at least two reads proportional to the indexed corpus. Deletions are rare client actions; ordinary writes never trigger it.
 

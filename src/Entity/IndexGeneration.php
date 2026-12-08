@@ -63,13 +63,6 @@ class IndexGeneration
     public private(set) bool $deltaRound = false;
 
     /**
-     * Set when a full round starts under per-row change tracking. Rows written before
-     * tracking carry no revision, so only a full round begun after it covers them.
-     */
-    #[ORM\Column(name: 'change_tracked', options: ['default' => false])]
-    public private(set) bool $changeTracked = false;
-
-    /**
      * Last source revision fully committed for this generation.
      */
     #[ORM\Column(name: 'committed_revision', nullable: true)]
@@ -171,20 +164,22 @@ class IndexGeneration
     public function beginScanRound(int $sourceRevision, \DateTimeImmutable $now): void
     {
         ++$this->scanRound;
-        $this->changeTracked = true;
         $this->openRound($sourceRevision, false, $now);
     }
 
-    /** Whether the next round can read only rows changed since the committed revision. */
-    public function canDeltaScan(): bool
+    /**
+     * Whether the next round can read only rows stamped after the committed revision.
+     * Unstamped source rows need a full round, which stamps them.
+     */
+    public function canDeltaScan(bool $sourceHasUnstampedRows): bool
     {
-        return $this->changeTracked && $this->active && null !== $this->committedRevision;
+        return !$sourceHasUnstampedRows && $this->active && null !== $this->committedRevision;
     }
 
     public function beginDeltaRound(int $sourceRevision, \DateTimeImmutable $now): void
     {
-        if (!$this->canDeltaScan()) {
-            throw new \LogicException('Delta rounds need a committed, change-tracked generation.');
+        if (!$this->active || null === $this->committedRevision) {
+            throw new \LogicException('Delta rounds need a committed, active generation.');
         }
         $this->openRound($sourceRevision, true, $now);
     }

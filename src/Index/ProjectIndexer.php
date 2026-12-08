@@ -11,9 +11,11 @@ use App\Entity\Project;
 use App\Entity\ProjectHealth;
 use App\Index\Source\CanonicalMemory;
 use App\Index\Source\CanonicalSourceReader;
+use App\Index\Source\MemoryKind;
 use App\Index\Source\SourceSnapshot;
 use App\Index\Status\ProjectStatusPublisher;
 use App\Index\Store\IndexStoreFactory;
+use App\ObservationalMemory\Storage\MemoryRevision;
 use App\Project\GitOriginNormalizer;
 use App\Project\ProjectSourceException;
 use App\Repository\IndexedMemoryRepository;
@@ -36,10 +38,10 @@ use Symfony\Component\Uid\Uuid;
  * Bounded reconciliation under a per-project execution lock. Source reads and
  * embeddings precede the short transaction committing chunks, manifests and cursor.
  *
- * A committed, change-tracked generation runs delta rounds: only rows stamped after its
- * committed revision, then removal of deleted memories when a deletion is newer than
- * that revision. Full rounds (traverse everything, then remove unseen) run only to build
- * a generation or to start change tracking.
+ * A committed generation whose source rows are all revision-stamped runs delta rounds:
+ * only rows stamped after its committed revision, then removal of deleted memories when a
+ * deletion is newer than that revision. Full rounds (traverse everything, then remove
+ * unseen) build a generation or pick up unstamped rows, stamping what they read.
  */
 final class ProjectIndexer
 {
@@ -113,7 +115,7 @@ final class ProjectIndexer
 
                 return false;
             }
-            if ($generation->canDeltaScan()) {
+            if ($generation->canDeltaScan($this->sourceReader->hasUnstampedRows($projectId))) {
                 $generation->beginDeltaRound($snapshot->revision, $this->clock->now());
             } else {
                 $generation->beginScanRound($snapshot->revision, $this->clock->now());
@@ -236,7 +238,29 @@ final class ProjectIndexer
             }
             $managedGeneration->advanceCursor($cursor, $this->clock->now());
         });
+        if (!$delta) {
+            $this->stampRead($projectId, $batch, (int) $generation->scanRevision);
+        }
         $this->projectStatusPublisher->publish($projectId);
+    }
+
+    /**
+     * Stamps unstamped rows this full round has indexed, so later rounds can be delta
+     * rounds. Runs after the batch commit, outside its project lock: session deletion locks
+     * rows before the project. A lost stamp only causes another full round.
+     *
+     * @param list<CanonicalMemory> $batch
+     */
+    private function stampRead(int $projectId, array $batch, int $revision): void
+    {
+        $byKind = [];
+        foreach ($batch as $memory) {
+            $byKind[$memory->kind->value][] = $memory->sourceId;
+        }
+        $connection = $this->entityManager->getConnection();
+        foreach ($byKind as $kind => $sourceIds) {
+            MemoryRevision::stampRead($connection, $projectId, MemoryKind::from($kind), $sourceIds, $revision);
+        }
     }
 
     /** @return list<TextDocument> */

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\ObservationalMemory\Storage;
 
 use App\Index\Source\MemoryKind;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 
 /**
@@ -16,7 +17,9 @@ use Doctrine\DBAL\Connection;
  * every row stamped with it or an earlier one is visible too.
  *
  * Bump before inserting memory rows and stamp them with the returned revision;
- * incremental indexing reads rows stamped after its committed revision.
+ * incremental indexing reads rows stamped after its committed revision. A row left
+ * unstamped (written before change tracking, or by stale code) sends its project back
+ * to a full index round, which stamps what it reads.
  */
 final class MemoryRevision
 {
@@ -69,6 +72,36 @@ final class MemoryRevision
                 [$revision, $sessionPk],
             );
         }
+    }
+
+    /**
+     * Locks the session row the way the session bump does. Call first in a write
+     * transaction that locks the session's child rows before bumping.
+     */
+    public static function lockSession(Connection $connection, int $sessionPk): void
+    {
+        $connection->executeStatement('SELECT 1 FROM om_sessions WHERE id = ? FOR KEY SHARE', [$sessionPk]);
+    }
+
+    /**
+     * Stamps a project's unstamped rows of one kind, once a full index round has read them
+     * at the given boundary revision.
+     *
+     * @param list<string> $sourceIds
+     */
+    public static function stampRead(Connection $connection, int $projectId, MemoryKind $kind, array $sourceIds, int $revision): void
+    {
+        if ([] === $sourceIds) {
+            return;
+        }
+        $connection->executeStatement(
+            'UPDATE '.$kind->table().' m SET memory_revision = :revision
+             FROM om_sessions s
+             WHERE s.id = m.memory_session_id AND s.project_id = :project
+               AND m.memory_revision IS NULL AND m.'.$kind->idColumn().' IN (:ids)',
+            ['revision' => $revision, 'project' => $projectId, 'ids' => $sourceIds],
+            ['ids' => ArrayParameterType::STRING],
+        );
     }
 
     /** @return array{revision: int, deletedRevision: int} */

@@ -212,6 +212,8 @@ final readonly class MemoryGenerationRepository
             $sessionPk, $generationId, $observationSetHash, $reflectorModel, $reflectorSchemaVersion,
             $reflections, $retainedObservationIds, $now,
         ): void {
+            // Session row first, as session deletion takes it before cascading to generations.
+            MemoryRevision::lockSession($connection, $sessionPk);
             $existing = $connection->fetchAssociative(
                 'SELECT id, status, observation_set_hash, reflector_model, reflector_schema_version
                  FROM om_memory_generations WHERE memory_session_id = ? AND generation_id = ? FOR UPDATE',

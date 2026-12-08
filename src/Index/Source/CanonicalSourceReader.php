@@ -124,6 +124,25 @@ final class CanonicalSourceReader
         }
     }
 
+    /** Whether any of the project's memory rows lacks a revision stamp (needs a full round). */
+    public function hasUnstampedRows(int $projectId): bool
+    {
+        $exists = [];
+        foreach (MemoryKind::cases() as $kind) {
+            $exists[] = \sprintf(
+                'EXISTS (SELECT 1 FROM %s m INNER JOIN om_sessions s ON s.id = m.memory_session_id
+                 WHERE m.memory_revision IS NULL AND s.project_id = :project)',
+                $kind->table(),
+            );
+        }
+
+        try {
+            return (bool) $this->connection->fetchOne('SELECT '.implode(' OR ', $exists), ['project' => $projectId]);
+        } catch (\Throwable $exception) {
+            throw $this->wrapReadFailure($exception);
+        }
+    }
+
     /** Stable binding of a project's memory source; no I/O. */
     public function identityFor(int $projectId): string
     {
