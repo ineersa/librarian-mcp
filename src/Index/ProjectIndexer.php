@@ -35,6 +35,11 @@ use Symfony\Component\Uid\Uuid;
 /**
  * Bounded reconciliation under a per-project execution lock. Source reads and
  * embeddings precede the short transaction committing chunks, manifests and cursor.
+ *
+ * A committed, change-tracked generation runs delta rounds: only rows stamped after its
+ * committed revision, then removal of deleted memories when a deletion is newer than
+ * that revision. Full rounds (traverse everything, then remove unseen) run only to build
+ * a generation or to start change tracking.
  */
 final class ProjectIndexer
 {
@@ -108,7 +113,11 @@ final class ProjectIndexer
 
                 return false;
             }
-            $generation->beginScanRound($snapshot->revision, $this->clock->now());
+            if ($generation->canDeltaScan()) {
+                $generation->beginDeltaRound($snapshot->revision, $this->clock->now());
+            } else {
+                $generation->beginScanRound($snapshot->revision, $this->clock->now());
+            }
             $this->entityManager->flush();
             $this->projectStatusPublisher->publish($projectId);
         }
@@ -120,9 +129,15 @@ final class ProjectIndexer
             return true;
         }
 
-        $unseen = $this->memoryRepository->findUnseen((int) $generation->id, $generation->scanRound, self::CLEANUP_BATCH_SIZE);
-        if ([] !== $unseen) {
-            $this->removeUnseen($generation, $store, $unseen);
+        if ($generation->deltaRound) {
+            $removed = $snapshot->deletedRevision > ($generation->committedRevision ?? 0)
+                ? $this->memoryRepository->findMissingFromSource((int) $generation->id, $projectId, self::CLEANUP_BATCH_SIZE)
+                : [];
+        } else {
+            $removed = $this->memoryRepository->findUnseen((int) $generation->id, $generation->scanRound, self::CLEANUP_BATCH_SIZE);
+        }
+        if ([] !== $removed) {
+            $this->removeMemories($generation, $store, $removed);
 
             return true;
         }
@@ -157,7 +172,11 @@ final class ProjectIndexer
     private function processSourceBatch(IndexGeneration $generation, Store $store): void
     {
         $generationId = (int) $generation->id;
-        $batch = $this->sourceReader->fetchBatch((int) $generation->project->id, $generation->sourceCursor, self::SOURCE_BATCH_SIZE);
+        $projectId = (int) $generation->project->id;
+        $delta = $generation->deltaRound;
+        $batch = $delta
+            ? $this->sourceReader->fetchChangedBatch($projectId, $generation->sourceCursor, (int) $generation->committedRevision, (int) $generation->scanRevision, self::SOURCE_BATCH_SIZE)
+            : $this->sourceReader->fetchBatch($projectId, $generation->sourceCursor, self::SOURCE_BATCH_SIZE);
         $parents = $this->memoryRepository->findParents($generationId, array_map(static fn (CanonicalMemory $memory): string => $memory->sourceId, $batch));
         $byKey = [];
         foreach ($parents as $parent) {
@@ -195,12 +214,15 @@ final class ProjectIndexer
 
         $cursor = self::SOURCE_BATCH_SIZE === \count($batch) ? $batch[array_key_last($batch)]->cursorKey() : null;
         $this->entityManager->clear();
-        $this->entityManager->wrapInTransaction(function () use ($generation, $generationId, $store, $unchangedIds, $changed, $vectors, $cursor): void {
+        $this->entityManager->wrapInTransaction(function () use ($generation, $generationId, $store, $unchangedIds, $changed, $vectors, $cursor, $delta): void {
             $managedGeneration = $this->lockCurrentGeneration($generation);
             if ([] !== $vectors) {
                 $store->add($vectors);
             }
-            $this->memoryRepository->markSeen($unchangedIds, $managedGeneration->scanRound);
+            // Seen rounds only matter for the full round's unseen sweep.
+            if (!$delta) {
+                $this->memoryRepository->markSeen($unchangedIds, $managedGeneration->scanRound);
+            }
             foreach ($changed as [$memory, $chunkIds]) {
                 $existing = $this->memoryRepository->findCommitted($generationId, $memory->kind->value, $memory->sourceId);
                 $previousIds = $existing->chunkIds ?? [];
@@ -214,7 +236,7 @@ final class ProjectIndexer
             }
             $managedGeneration->advanceCursor($cursor, $this->clock->now());
         });
-        $this->projectStatusPublisher->publish((int) $generation->project->id);
+        $this->projectStatusPublisher->publish($projectId);
     }
 
     /** @return list<TextDocument> */
@@ -244,10 +266,10 @@ final class ProjectIndexer
         return $documents;
     }
 
-    /** @param list<IndexedMemory> $unseen */
-    private function removeUnseen(IndexGeneration $generation, Store $store, array $unseen): void
+    /** @param list<IndexedMemory> $memories */
+    private function removeMemories(IndexGeneration $generation, Store $store, array $memories): void
     {
-        $ids = array_map(static fn (IndexedMemory $memory): int => (int) $memory->id, $unseen);
+        $ids = array_map(static fn (IndexedMemory $memory): int => (int) $memory->id, $memories);
         $this->entityManager->clear();
         $this->entityManager->wrapInTransaction(function () use ($generation, $store, $ids): void {
             $managedGeneration = $this->lockCurrentGeneration($generation);

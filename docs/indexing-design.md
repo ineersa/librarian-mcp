@@ -47,7 +47,7 @@ Chunker stays UTF-8 byte-based: 1,200 bytes, overlap 192, at most 80 lines; embe
 
 Application entities:
 
-- `IndexGeneration`: project relation, signature, source identity/path/root binding, active flag, state, scan cursor/round, committed revision, parent/chunk counts, timestamps, sanitized error
+- `IndexGeneration`: project relation, signature, source identity/path/root binding, active flag, state, scan cursor/round, delta-round and change-tracked flags, committed revision, parent/chunk counts, timestamps, sanitized error
 - `IndexedMemory`: generation relation, canonical kind/ID, content/metadata signature, chunk ID list, last-seen scan round
 
 PostgreSQL migrations are generated into `migrations/postgres` under namespace `DoctrineMigrations\Postgres`. Do not hand-author migration classes or schema SQL. See [runtime validation](indexing-validation.md#development-runtime).
@@ -56,14 +56,18 @@ PostgreSQL migrations are generated into `migrations/postgres` under namespace `
 
 OM schema 006 revision/change rows are a cheap hint, not a durable independent journal. Librarian never consumes those rows.
 
-Canonical change signal is ordinary metadata revision advance:
+Canonical change signal is the project's `memory_revision` advance. Librarian owns every memory write, and observations and reflections are insert-only (they disappear only when their session is deleted). So each write transaction bumps the revision first and stamps the rows it inserts with it (`memory_revision` on `om_observations` / `om_reflections`). A session deletion also sets `projects.memory_deleted_revision`. The bump row-locks the project until commit, so revisions become visible in order.
+
+A round reconciles one revision boundary:
 
 1. Acquire the Symfony project lock
 2. Verify binding / source identity / embedding signature; select or create the generation
-3. Read one bounded canonical batch under a short read-only source transaction, then close it before model or store work
-4. Compare parent signatures. Unchanged parents only mark the scan round seen
+3. Choose the round. A committed, active, change-tracked generation runs a **delta round**: only rows stamped after its committed revision, up to the boundary. Anything else (a new generation, or one whose last full round began before change tracking) runs a **full round** over every canonical row, which marks the generation change-tracked
+4. Read one bounded batch, then close the read before model or store work. Compare parent signatures; a full round marks unchanged parents seen, a delta round skips them
 5. Embed outside the short write transaction. Upsert/remove store chunks and commit the relational manifest together in one short PostgreSQL transaction
-6. Advance the cursor only after that work succeeds. After traversal, remove unseen parents in bounded batches and publish the committed boundary
+6. Advance the cursor only after that work succeeds. After traversal, a full round removes unseen parents; a delta round removes parents whose source row no longer exists, only when a deletion is newer than the committed revision. Both work in bounded batches, then publish the committed boundary
+
+Delta rounds make indexing cost proportional to what changed. Full rounds rewrite every parent's seen marker, so they are reserved for building a generation and the first round after change tracking was introduced (rows written before it carry no revision). The one-time legacy import stamps the rows it inserts.
 
 Generation registration and native store provisioning commit together once. Ordinary indexing batches open the existing store without repeating extension/table/index setup. Source pages omit the range predicate initially, then use a direct primary-key range for subsequent pages. Transaction failures use Doctrine's registry reset before recording sanitized Error state; deferred obsolete cleanup also resets a closed manager so synchronous draining can continue.
 
@@ -75,7 +79,7 @@ Hatfield does not notify Librarian. Symfony Scheduler keeps indexes fresh inside
 
 Default interval is `INDEX_INTERVAL=60` seconds. `CallbackMessageProvider` yields existing source-discovery messages for registered projects; successful discovery queues incremental indexing. This refreshes paths, session/source counts and schema metadata as well as detecting memory changes. Both discovery and indexing use queue-only Messenger deduplication; the project execution lock protects index writes. No custom tick message, pagination coordinator, or polling daemon. Bound each source batch, embedding batch, and HTTP request.
 
-Admin list/detail status updates arrive through Mercure + Turbo Streams after committed checkpoints, without document refreshes. Source discovery and indexed-memory counts are separate. Discovery/indexing are automatic; there are no manual scan/index buttons. Projects supports registration/removal, row-click details and per-row Search memory. Search remains part of the existing Projects journey. MCP memory tools remain plan 05.
+Admin list/detail status updates arrive through Mercure + Turbo Streams after committed checkpoints, without document refreshes. With delta rounds a checkpoint follows real work, so publishes track memory writes rather than corpus size. The Messenger dashboard publishes when a message is sent, received (Doctrine marks it delivered, which drops the queued count), retried or failed, not when it is handled, which changes no card. Source discovery and indexed-memory counts are separate. Discovery/indexing are automatic; there are no manual scan/index buttons. Projects supports registration/removal, row-click details and per-row Search memory. Search remains part of the existing Projects journey. MCP memory tools remain plan 05.
 
 Status updates are private. Only the authenticated admin pages grant topic-scoped Mercure subscription cookies through native `turbo_stream_from(..., private: true)`; the hub does not allow anonymous subscriptions. Detail pages also grant the shared list topic through `subscribe`, keeping the single hub cookie valid across tabs and reconnections while each detail listens only to its own project. Every status update includes that shared topic. The list builds its status map with two bulk generation queries after EasyAdmin field processing and passes the results through field DTOs to the templates, without a mutable factory cache. Discovered observation/reflection counts and source-check time live in the same streamed list fragment as indexing status. Stored parent counts are labeled indexed memories, not scan progress.
 

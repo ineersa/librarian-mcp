@@ -31,7 +31,7 @@ final class CanonicalSourceReader
     public function snapshot(int $projectId): SourceSnapshot
     {
         try {
-            $revision = MemoryRevision::current($this->connection, $projectId);
+            $current = MemoryRevision::current($this->connection, $projectId);
         } catch (\Throwable $exception) {
             throw $this->wrapReadFailure($exception);
         }
@@ -39,7 +39,8 @@ final class CanonicalSourceReader
         return new SourceSnapshot(
             path: self::SOURCE_PATH,
             identity: $this->identityFor($projectId),
-            revision: $revision,
+            revision: $current['revision'],
+            deletedRevision: $current['deletedRevision'],
         );
     }
 
@@ -53,7 +54,28 @@ final class CanonicalSourceReader
         }
 
         try {
-            return $this->queryBatch($projectId, $cursor, $limit);
+            return $this->queryBatch($projectId, $cursor, $limit, null);
+        } catch (\Throwable $exception) {
+            throw $this->wrapReadFailure($exception);
+        }
+    }
+
+    /**
+     * Like fetchBatch, limited to rows inserted after $afterRevision up to $untilRevision.
+     *
+     * Rows are insert-only, and the revision bound keeps the set fixed while a round
+     * pages through it.
+     *
+     * @return list<CanonicalMemory>
+     */
+    public function fetchChangedBatch(int $projectId, ?string $cursor, int $afterRevision, int $untilRevision, int $limit): array
+    {
+        if ($limit < 1) {
+            throw new \InvalidArgumentException('Source batch limit must be positive.');
+        }
+
+        try {
+            return $this->queryBatch($projectId, $cursor, $limit, [$afterRevision, $untilRevision]);
         } catch (\Throwable $exception) {
             throw $this->wrapReadFailure($exception);
         }
@@ -109,9 +131,11 @@ final class CanonicalSourceReader
     }
 
     /**
+     * @param array{0: int, 1: int}|null $revisionRange exclusive lower, inclusive upper bound
+     *
      * @return list<CanonicalMemory>
      */
-    private function queryBatch(int $projectId, ?string $cursor, int $limit): array
+    private function queryBatch(int $projectId, ?string $cursor, int $limit, ?array $revisionRange): array
     {
         [$cursorKind, $cursorId] = $this->parseCursor($cursor);
         $memories = [];
@@ -133,7 +157,7 @@ final class CanonicalSourceReader
             }
 
             $afterId = (null !== $cursorKind && $kind === $cursorKind) ? $cursorId : null;
-            foreach ($this->queryKind($projectId, $kind, $afterId, $remaining) as $memory) {
+            foreach ($this->queryKind($projectId, $kind, $afterId, $remaining, $revisionRange) as $memory) {
                 $memories[] = $memory;
             }
         }
@@ -142,9 +166,11 @@ final class CanonicalSourceReader
     }
 
     /**
+     * @param array{0: int, 1: int}|null $revisionRange
+     *
      * @return list<CanonicalMemory>
      */
-    private function queryKind(int $projectId, MemoryKind $kind, ?string $afterId, int $limit): array
+    private function queryKind(int $projectId, MemoryKind $kind, ?string $afterId, int $limit, ?array $revisionRange): array
     {
         $idColumn = 'm.'.$kind->idColumn();
         $parameters = ['project' => $projectId, 'limit' => $limit];
@@ -152,6 +178,11 @@ final class CanonicalSourceReader
         if (null !== $afterId) {
             $where = ' AND '.$idColumn.' > :after_id';
             $parameters['after_id'] = $afterId;
+        }
+        if (null !== $revisionRange) {
+            $where .= ' AND m.memory_revision > :after_revision AND m.memory_revision <= :until_revision';
+            $parameters['after_revision'] = $revisionRange[0];
+            $parameters['until_revision'] = $revisionRange[1];
         }
 
         // Per-table keyset. Avoid sorting a full UNION for every page.

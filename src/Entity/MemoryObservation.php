@@ -13,6 +13,7 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Table(name: 'om_observations')]
 #[ORM\UniqueConstraint(name: 'uniq_om_observation_id', columns: ['memory_session_id', 'observation_id'])]
 #[ORM\Index(name: 'idx_om_observation_lookup', columns: ['observation_id'])]
+#[ORM\Index(name: 'idx_om_observation_revision', columns: ['memory_revision'])]
 #[ORM\Index(name: 'idx_om_observation_session_timestamp', columns: ['memory_session_id', 'timestamp', 'observation_id'])]
 #[ORM\Index(name: 'idx_om_observation_session_range', columns: ['memory_session_id', 'source_start_seq', 'source_end_seq'])]
 class MemoryObservation
@@ -66,6 +67,13 @@ class MemoryObservation
     /** ISO-8601 UTC string, as in OM. */
     #[ORM\Column(name: 'created_at', type: 'string', length: 64)]
     public private(set) string $createdAt;
+
+    /**
+     * Project memory revision that inserted this row; null for rows written before
+     * change tracking. Set by SQL in the write transaction; never set through the ORM.
+     */
+    #[ORM\Column(name: 'memory_revision', nullable: true)]
+    public private(set) ?int $memoryRevision = null;
 
     private function __construct()
     {

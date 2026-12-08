@@ -232,6 +232,8 @@ final readonly class MemoryGenerationRepository
                 throw new OmConflictException(\sprintf('Generation %s identity mismatch on success commit.', $generationId));
             }
             $generationPk = (int) $existing['id'];
+            // Bump first: inserted rows carry the revision that makes them visible to indexing.
+            $revision = MemoryRevision::bumpForSession($connection, $sessionPk);
 
             foreach ($reflections as $position => $reflection) {
                 $prior = $connection->fetchOne(
@@ -249,6 +251,7 @@ final readonly class MemoryGenerationRepository
                         'reflector_model' => $reflectorModel,
                         'reflector_schema_version' => $reflectorSchemaVersion,
                         'created_at' => $now,
+                        'memory_revision' => $revision,
                     ]);
                 } elseif ($prior !== $reflection['content']) {
                     throw new OmConflictException(\sprintf('Reflection conflict for id %s.', $reflection['reflection_id']));
@@ -277,7 +280,6 @@ final readonly class MemoryGenerationRepository
                 'UPDATE om_sessions SET active_generation_id = ?, updated_at = ? WHERE id = ?',
                 [$generationPk, (new \DateTimeImmutable($now))->format('Y-m-d H:i:s'), $sessionPk],
             );
-            MemoryRevision::bumpForSession($connection, $sessionPk);
         });
     }
 

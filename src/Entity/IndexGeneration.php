@@ -56,6 +56,20 @@ class IndexGeneration
     public private(set) ?int $scanRevision = null;
 
     /**
+     * Whether the open round reads only rows stamped after the committed revision
+     * (true) or traverses the whole source (false).
+     */
+    #[ORM\Column(name: 'delta_round', options: ['default' => false])]
+    public private(set) bool $deltaRound = false;
+
+    /**
+     * Set when a full round starts under per-row change tracking. Rows written before
+     * tracking carry no revision, so only a full round begun after it covers them.
+     */
+    #[ORM\Column(name: 'change_tracked', options: ['default' => false])]
+    public private(set) bool $changeTracked = false;
+
+    /**
      * Last source revision fully committed for this generation.
      */
     #[ORM\Column(name: 'committed_revision', nullable: true)]
@@ -157,15 +171,22 @@ class IndexGeneration
     public function beginScanRound(int $sourceRevision, \DateTimeImmutable $now): void
     {
         ++$this->scanRound;
-        $this->scanRevision = $sourceRevision;
-        // Empty string marks the start of the keyset; null means source pass finished.
-        $this->sourceCursor = '';
-        if (IndexState::Ready === $this->state || IndexState::Error === $this->state) {
-            $this->state = $this->active ? IndexState::Updating : IndexState::Building;
+        $this->changeTracked = true;
+        $this->openRound($sourceRevision, false, $now);
+    }
+
+    /** Whether the next round can read only rows changed since the committed revision. */
+    public function canDeltaScan(): bool
+    {
+        return $this->changeTracked && $this->active && null !== $this->committedRevision;
+    }
+
+    public function beginDeltaRound(int $sourceRevision, \DateTimeImmutable $now): void
+    {
+        if (!$this->canDeltaScan()) {
+            throw new \LogicException('Delta rounds need a committed, change-tracked generation.');
         }
-        $this->lastError = null;
-        $this->errorAt = null;
-        $this->touch($now);
+        $this->openRound($sourceRevision, true, $now);
     }
 
     public function advanceCursor(?string $cursor, \DateTimeImmutable $now): void
@@ -179,6 +200,7 @@ class IndexGeneration
         $this->committedRevision = $revision;
         $this->scanRevision = null;
         $this->sourceCursor = null;
+        $this->deltaRound = false;
         $this->touch($now);
     }
 
@@ -193,5 +215,19 @@ class IndexGeneration
         return $this->rootBinding === $rootBinding
             && $this->sourceIdentity === $sourceIdentity
             && $this->signature === $signature;
+    }
+
+    private function openRound(int $sourceRevision, bool $delta, \DateTimeImmutable $now): void
+    {
+        $this->deltaRound = $delta;
+        $this->scanRevision = $sourceRevision;
+        // Empty string marks the start of the keyset; null means source pass finished.
+        $this->sourceCursor = '';
+        if (IndexState::Ready === $this->state || IndexState::Error === $this->state) {
+            $this->state = $this->active ? IndexState::Updating : IndexState::Building;
+        }
+        $this->lastError = null;
+        $this->errorAt = null;
+        $this->touch($now);
     }
 }

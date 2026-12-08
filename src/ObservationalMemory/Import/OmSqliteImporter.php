@@ -375,7 +375,10 @@ final readonly class OmSqliteImporter
             );
         }
         if ($changed > 0) {
-            MemoryRevision::bumpForProject($connection, $projectId);
+            $revision = MemoryRevision::bumpForProject($connection, $projectId);
+            if (null !== $revision) {
+                MemoryRevision::stampSession($connection, $sessionPk, $revision);
+            }
         }
 
         return $counts;

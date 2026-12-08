@@ -11,6 +11,8 @@ final readonly class SourceSnapshot
         public string $path,
         public string $identity,
         public int $revision,
+        /** Revision of the latest memory deletion; 0 when nothing was deleted. */
+        public int $deletedRevision = 0,
     ) {
     }
 }

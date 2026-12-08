@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repository;
 
 use App\Entity\IndexedMemory;
+use App\Index\Source\MemoryKind;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
@@ -48,6 +49,39 @@ class IndexedMemoryRepository extends ServiceEntityRepository
                 ->setParameter('round', $scanRound)->setParameter('ids', $ids)
                 ->getQuery()->execute();
         }
+    }
+
+    /**
+     * Indexed memories whose source row no longer exists in the project (deleted sessions).
+     *
+     * @return list<IndexedMemory>
+     */
+    public function findMissingFromSource(int $generationId, int $projectId, int $limit): array
+    {
+        $parameters = ['generation' => $generationId, 'project' => $projectId, 'limit' => $limit];
+        $missing = [];
+        foreach (MemoryKind::cases() as $kind) {
+            $parameters['kind_'.$kind->value] = $kind->value;
+            $missing[] = \sprintf(
+                '(im.kind = :kind_%1$s AND NOT EXISTS (
+                    SELECT 1 FROM %2$s m INNER JOIN om_sessions s ON s.id = m.memory_session_id
+                    WHERE m.%3$s = im.source_id AND s.project_id = :project))',
+                $kind->value,
+                $kind->table(),
+                $kind->idColumn(),
+            );
+        }
+
+        $ids = $this->getEntityManager()->getConnection()->fetchFirstColumn(
+            'SELECT im.id FROM indexed_memories im WHERE im.generation_id = :generation AND ('
+            .implode(' OR ', $missing).') ORDER BY im.id LIMIT :limit',
+            $parameters,
+        );
+        if ([] === $ids) {
+            return [];
+        }
+
+        return $this->findBy(['id' => array_map(intval(...), $ids)], ['id' => 'ASC']);
     }
 
     /** @return list<IndexedMemory> */

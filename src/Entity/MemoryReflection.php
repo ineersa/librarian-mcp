@@ -13,6 +13,7 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Table(name: 'om_reflections')]
 #[ORM\UniqueConstraint(name: 'uniq_om_reflection_id', columns: ['memory_session_id', 'reflection_id'])]
 #[ORM\Index(name: 'idx_om_reflection_lookup', columns: ['reflection_id'])]
+#[ORM\Index(name: 'idx_om_reflection_revision', columns: ['memory_revision'])]
 #[ORM\Index(name: 'idx_om_reflection_session_created', columns: ['memory_session_id', 'created_at'])]
 class MemoryReflection
 {
@@ -48,6 +49,13 @@ class MemoryReflection
 
     #[ORM\Column(name: 'created_at', type: 'string', length: 64)]
     public private(set) string $createdAt;
+
+    /**
+     * Project memory revision that inserted this row; null for rows written before
+     * change tracking. Set by SQL in the write transaction; never set through the ORM.
+     */
+    #[ORM\Column(name: 'memory_revision', nullable: true)]
+    public private(set) ?int $memoryRevision = null;
 
     private function __construct()
     {
