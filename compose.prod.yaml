@@ -32,6 +32,8 @@ x-caddy-inline-env: &caddy-inline-env
   MERCURE_EXTRA_DIRECTIVES: |-
     transport bolt {
       path /data/mercure.db
+      size 1000
+      cleanup_frequency 0.3
     }
 
 services:
