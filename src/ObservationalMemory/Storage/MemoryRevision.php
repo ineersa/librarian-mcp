@@ -29,12 +29,17 @@ final class MemoryRevision
         ));
     }
 
-    /** Returns the new revision, or null when the session does not exist. */
+    /**
+     * Returns the new revision, or null when the session does not exist.
+     *
+     * Locks the session row before the project row, the same order as session deletion
+     * and import, so a write bumping first cannot deadlock with them.
+     */
     public static function bumpForSession(Connection $connection, int $sessionPk): ?int
     {
         return self::returning($connection->fetchOne(
             'UPDATE projects SET memory_revision = memory_revision + 1
-             WHERE id = (SELECT project_id FROM om_sessions WHERE id = ?)
+             WHERE id = (SELECT project_id FROM om_sessions WHERE id = ? FOR KEY SHARE)
              RETURNING memory_revision',
             [$sessionPk],
         ));

@@ -69,6 +69,10 @@ A round reconciles one revision boundary:
 
 Delta rounds make indexing cost proportional to what changed. Full rounds rewrite every parent's seen marker, so they are reserved for building a generation and the first round after change tracking was introduced (rows written before it carry no revision). The one-time legacy import stamps the rows it inserts.
 
+Every memory insert must carry its revision: a change-tracked generation never reads unstamped rows again. A new insert path stamps through `MemoryRevision`. Deployments replace all writers before migrating (`prod:up` recreates the containers), so code from before change tracking never writes against the new schema. Writers lock the session row before the project row, the same order as session deletion, so they cannot deadlock with it.
+
+The deletion sweep reads every parent of the generation (a read-only anti-join, no writes) until nothing is missing, so a deletion costs at least two reads proportional to the indexed corpus. Deletions are rare client actions; ordinary writes never trigger it.
+
 Generation registration and native store provisioning commit together once. Ordinary indexing batches open the existing store without repeating extension/table/index setup. Source pages omit the range predicate initially, then use a direct primary-key range for subsequent pages. Transaction failures use Doctrine's registry reset before recording sanitized Error state; deferred obsolete cleanup also resets a closed manager so synchronous draining can continue.
 
 Source identity remains path + filesystem device/inode. A changed filesystem identity or lower revision starts a fresh generation. An in-place restore that preserves identity and revision is not reliably detected.
