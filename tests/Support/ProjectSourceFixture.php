@@ -20,6 +20,10 @@ final class ProjectSourceFixture
     public const string BUILDER_ROOT = '/app/var/browser-live/project-sources';
     public const string VISIBLE_ROOT = '/project-sources';
     public const string PROJECTS_DIR = 'projects';
+    /** Flat AGY brain storage fixture session; not tied to any registered project directory. */
+    public const string AGY_SESSION_ID = '1a2b3c4d-5e6f-4a1b-8c9d-0e1f2a3b4c5d';
+    /** Complete transcript.jsonl lines of the AGY fixture session; observe signals use it as end_seq. */
+    public const int AGY_SESSION_END_SEQ = 4;
     public const string OWNERSHIP_MARKER_BASENAME = 'SYNTHETIC_PROJECT_SOURCES';
     public const string OWNERSHIP_MARKER = "librarian-plan03-synthetic-project-sources\n";
 

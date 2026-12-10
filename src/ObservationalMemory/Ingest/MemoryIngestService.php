@@ -6,8 +6,10 @@ namespace App\ObservationalMemory\Ingest;
 
 use App\Entity\MemorySourceKind;
 use App\Entity\Project;
+use App\Entity\ProjectHealth;
 use App\Index\ProjectIndexManager;
 use App\Message\ObserveMemorySessionMessage;
+use App\Message\ScanProjectMessage;
 use App\ObservationalMemory\Compaction\ActiveMemoryRenderer;
 use App\ObservationalMemory\Model\MemoryModelSelectionService;
 use App\ObservationalMemory\Storage\MemoryGenerationRepository;
@@ -53,6 +55,10 @@ final readonly class MemoryIngestService
             terminalEndSeq: $request->endSeq,
             terminalStatus: $request->terminalStatus,
         ));
+        if (MemorySourceKind::Agy === $request->sourceKind && ProjectHealth::Ready !== $project->health) {
+            // The new attributed session can make an AGY-only project discoverable immediately.
+            $this->bus->dispatch(new ScanProjectMessage((int) $project->id));
+        }
     }
 
     /**

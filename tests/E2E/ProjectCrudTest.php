@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Tests\E2E;
 
+use App\Controller\Api\MemoryIngestController;
+use App\Entity\MemorySourceKind;
 use App\Entity\ProjectHealth;
 use App\Index\Source\MemoryKind;
 use App\Mcp\MemoryContextResolver;
+use App\ObservationalMemory\Ingest\MemoryObserveRequest;
 use App\Tests\Support\LibrarianNetworkBrowserTest;
 use App\Tests\Support\ProjectSourceBrowserHelpers;
 use App\Tests\Support\ProjectSourceFixture;
@@ -156,6 +159,26 @@ final class ProjectCrudTest extends LibrarianNetworkBrowserTest
                 ->getByRole('button', ['name' => 'Backfill sessions', 'exact' => true])->click();
             $this->page->getByText('Claude Code: queued 1 observe job(s) for 1 session(s); 0 session(s) already covered.', ['exact' => true])->waitFor();
             $this->page->getByText('Hatfield: queued 1 observe job(s) for 1 session(s); 0 session(s) already covered.', ['exact' => true])->waitFor();
+
+            // AGY sessions enter through observe signals only: the flat AGY brain path is never
+            // enumerated for a registration, so backfill presents no AGY line. Removing the
+            // project right after makes the queued job inert, like the backfill jobs above.
+            $response = $this->stackHttpClient()->request('POST', $this->url.'/api/om/v1/observe', [
+                'headers' => $headers,
+                'json' => [
+                    'contract_version' => MemoryObserveRequest::CONTRACT_VERSION,
+                    'source_kind' => MemorySourceKind::Agy->value,
+                    'session_id' => ProjectSourceFixture::AGY_SESSION_ID,
+                    'end_seq' => ProjectSourceFixture::AGY_SESSION_END_SEQ,
+                ],
+            ]);
+            self::assertSame(202, $response->getStatusCode());
+            self::assertSame([
+                'ok' => true,
+                'contract_version' => MemoryObserveRequest::CONTRACT_VERSION,
+                'status' => MemoryIngestController::STATUS_QUEUED,
+            ], $response->toArray());
+            self::assertSame(0, $this->page->getByText('AGY:', ['exact' => false])->count());
 
             $this->deleteRecord('/admin/projects/'.$projectId);
             $this->openProjectsIndex();

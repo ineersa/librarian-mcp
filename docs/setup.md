@@ -107,3 +107,24 @@ vendor/bin/castor list prod
 ```
 
 Follow [server-deployment.md](server-deployment.md) for env files, migrations, and reverse-proxy notes. Existing production project names, ports, and data mounts are preserved where possible.
+
+## Google Antigravity transcripts
+
+Set `AGY_BRAIN_PATH` to the absolute host path of `~/.gemini/antigravity-cli/brain`
+in `.env.local` (development) or `.env.prod.local` (production). The corresponding
+Compose overlay mounts that directory read-only at the same path for the web app
+and workers. Leave it empty to disable AGY sources; no private transcripts are
+mounted in the isolated browser stack.
+
+AGY clients send content-free observe signals with `source_kind: "agy"` and their
+lowercase session UUID. Librarian reads `<session>/.system_generated/logs/transcript.jsonl`
+for observation and recall, never `transcript_full.jsonl`. Stop hooks may receive
+the latter path: `AgyObserveHook` counts adjacent `transcript.jsonl` when present,
+so its `end_seq` agrees with Librarian's physical-line numbering. Recall preserves
+any truncation already present in `transcript.jsonl`.
+
+The brain directory is shared across projects, so AGY is never enumerated by
+project backfill. An observe signal for a non-ready project queues discovery; a readable
+brain root plus explicitly registered AGY sessions makes an AGY-only project ready,
+subject to the existing project-root/Git checks. AGY uses the existing global OM token-limit environment defaults,
+not the separate Hatfield or Claude admin controls.

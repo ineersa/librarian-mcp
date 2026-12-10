@@ -106,7 +106,12 @@ class LibrarianSettings
         };
     }
 
-    /** @return array{reflectAfterObservationTokens: int, observationsMaxTokens: int} */
+    /**
+     * AGY sessions have no admin-editable limits (issue 55): their jobs always run on the
+     * global env baseline resolved by MemoryTokenLimits, never on Hatfield or Claude values.
+     *
+     * @return array{reflectAfterObservationTokens: int, observationsMaxTokens: int}
+     */
     public function tokenLimitsFor(MemorySourceKind $sourceKind): array
     {
         return match ($sourceKind) {
@@ -118,6 +123,7 @@ class LibrarianSettings
                 'reflectAfterObservationTokens' => $this->hatfieldReflectAfterObservationTokens,
                 'observationsMaxTokens' => $this->hatfieldObservationsMaxTokens,
             ],
+            MemorySourceKind::Agy => throw new \LogicException('AGY sessions use the global env token limits; there are no per-source settings.'),
         };
     }
 }

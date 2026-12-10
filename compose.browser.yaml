@@ -13,6 +13,8 @@ services:
       HATFIELD_PATH_MAPPINGS: '{"/synthetic-home":"/project-sources/context-home","/synthetic-app":"/project-sources/context-app"}'
       # Synthetic Claude Code transcripts inside the read-only fixture mount.
       CLAUDE_PROJECTS_PATH: /project-sources/claude-projects
+      # Synthetic AGY transcripts inside the read-only fixture mount.
+      AGY_BRAIN_PATH: /project-sources/agy-brain
       MCP_ALLOWED_HOSTS: '${MCP_ALLOWED_HOSTS}'
       MERCURE_EXTRA_DIRECTIVES: |-
         transport bolt {
@@ -49,6 +51,8 @@ services:
       HATFIELD_PATH_MAPPINGS: '{"/synthetic-home":"/project-sources/context-home","/synthetic-app":"/project-sources/context-app"}'
       # Synthetic Claude Code transcripts inside the read-only fixture mount.
       CLAUDE_PROJECTS_PATH: /project-sources/claude-projects
+      # Synthetic AGY transcripts inside the read-only fixture mount.
+      AGY_BRAIN_PATH: /project-sources/agy-brain
       MCP_ALLOWED_HOSTS: '${MCP_ALLOWED_HOSTS}'
       INDEX_STORAGE_DIR: var/browser-live/indexes
       INDEX_INTERVAL: '2'
