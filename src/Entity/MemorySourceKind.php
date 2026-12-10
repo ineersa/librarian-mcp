@@ -11,4 +11,5 @@ enum MemorySourceKind: string
 {
     case Hatfield = 'hatfield';
     case ClaudeCode = 'claude_code';
+    case Agy = 'agy';
 }

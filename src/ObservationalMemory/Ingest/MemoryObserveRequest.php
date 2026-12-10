@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\ObservationalMemory\Ingest;
 
 use App\Entity\MemorySourceKind;
+use App\Memory\AgyTranscriptReader;
 use App\Memory\ClaudeTranscriptReader;
 use Symfony\Component\DependencyInjection\Attribute\Exclude;
 
@@ -62,8 +63,9 @@ final readonly class MemoryObserveRequest
         }
 
         $sessionId = self::identifier($data['session_id'] ?? null, 'session_id');
-        if (MemorySourceKind::ClaudeCode === $sourceKind && 1 !== preg_match(ClaudeTranscriptReader::SESSION_ID_PATTERN, $sessionId)) {
-            throw self::invalid('claude_code session_id must be a lowercase Claude session UUID.');
+        $sessionIdPattern = self::sessionIdPattern($sourceKind);
+        if (null !== $sessionIdPattern && 1 !== preg_match($sessionIdPattern, $sessionId)) {
+            throw self::invalid($sourceKind->value.' session_id must be a lowercase session UUID.');
         }
 
         return new self(
@@ -93,6 +95,19 @@ final readonly class MemoryObserveRequest
     {
         return '' !== $value && trim($value) === $value && \strlen($value) <= self::MAX_IDENTIFIER_BYTES
             && 1 !== preg_match('#[\x00-\x1F\x7F/\\\\]#', $value) && '.' !== $value && '..' !== $value;
+    }
+
+    /**
+     * Client UUID session kinds resolve transcripts by lowercase session UUID; Hatfield journal
+     * ids are opaque directory names.
+     */
+    private static function sessionIdPattern(MemorySourceKind $sourceKind): ?string
+    {
+        return match ($sourceKind) {
+            MemorySourceKind::ClaudeCode => ClaudeTranscriptReader::SESSION_ID_PATTERN,
+            MemorySourceKind::Agy => AgyTranscriptReader::SESSION_ID_PATTERN,
+            MemorySourceKind::Hatfield => null,
+        };
     }
 
     private static function identifier(mixed $value, string $field): string

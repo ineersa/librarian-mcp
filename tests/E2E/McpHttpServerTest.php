@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Tests\E2E;
 
+use App\Entity\MemorySourceKind;
 use App\Entity\ProjectHealth;
 use App\Index\Source\MemoryKind;
 use App\Mcp\MemoryContextResolver;
 use App\Mcp\MemoryTools;
+use App\ObservationalMemory\Ingest\MemoryObserveRequest;
 use App\Tests\Support\LibrarianNetworkBrowserTest;
 use App\Tests\Support\ProjectSourceBrowserHelpers;
 use App\Tests\Support\ProjectSourceFixture;
@@ -105,6 +107,60 @@ final class McpHttpServerTest extends LibrarianNetworkBrowserTest
             self::assertSame('synthetic observation mcp-b-2', $other['results'][0]['content']);
             $otherRecall = $this->payload($second->callTool(MemoryTools::RECALL, ['id' => $other['results'][0]['id']]));
             self::assertSame('synthetic observation mcp-b-2', $otherRecall['content']);
+
+            // Exercise the AGY source through the same registered-project retrieval journey.
+            $headers = [
+                'Authorization' => 'Bearer '.$token,
+                MemoryContextResolver::PROJECT_HEADER => ProjectSourceFixture::visibleProjectPath('mcp-b'),
+            ];
+            $source = MemorySourceKind::Agy->value;
+            $sessionId = ProjectSourceFixture::AGY_SESSION_ID;
+            $beforeAgy = ProjectSourceFixture::hashTree(ProjectSourceFixture::BUILDER_ROOT.'/agy-brain');
+            $signal = $this->stackHttpClient()->request('POST', $this->url.'/api/om/v1/observe', [
+                'headers' => $headers,
+                'json' => [
+                    'contract_version' => MemoryObserveRequest::CONTRACT_VERSION,
+                    'source_kind' => $source,
+                    'session_id' => $sessionId,
+                    'end_seq' => ProjectSourceFixture::AGY_SESSION_END_SEQ,
+                ],
+            ]);
+            self::assertSame(202, $signal->getStatusCode());
+
+            // Synthetic committed memory, as with the legacy fixture imported above; no live
+            // provider is called by this browser journey. Evidence is read by the real MCP server.
+            $connection = self::getContainer()->get('doctrine')->getConnection();
+            $agyMemoryId = hash('sha256', 'synthetic agy browser observation');
+            $refs = array_map(static fn (int $seq): array => ['run_id' => $sessionId, 'seq' => $seq], range(1, ProjectSourceFixture::AGY_SESSION_END_SEQ));
+            $connection->executeStatement(
+                'INSERT INTO om_observations (memory_session_id, observation_id, boundary_key,
+                    source_start_seq, source_end_seq, source_refs_json, content, content_hash,
+                    relevance, timestamp, token_count, observer_model, observer_schema_version, created_at)
+                 SELECT agy.id, ?, original.boundary_key, 1, ?, ?, original.content, original.content_hash,
+                    original.relevance, original.timestamp, original.token_count, original.observer_model,
+                    original.observer_schema_version, original.created_at
+                 FROM om_observations original
+                 JOIN om_sessions imported ON imported.id = original.memory_session_id
+                 JOIN om_sessions agy ON agy.project_id = imported.project_id AND agy.source_kind = ? AND agy.session_id = ?
+                 WHERE imported.project_id = ? AND imported.source_kind = ? AND original.observation_id = ?',
+                [$agyMemoryId, ProjectSourceFixture::AGY_SESSION_END_SEQ, json_encode($refs, \JSON_THROW_ON_ERROR),
+                    $source, $sessionId, (int) $projectB, MemorySourceKind::Hatfield->value, ProjectSourceFixture::memoryId(MemoryKind::Observation, 2)],
+            );
+            $agyRecall = $this->payload($second->callTool(MemoryTools::RECALL, ['id' => $agyMemoryId]));
+            self::assertSame($sessionId, $agyRecall['session_id']);
+            self::assertSame([1, 2, 3, 4], array_column($agyRecall['events'], 'seq'));
+            self::assertSame('synthetic agy question fx-agy', $agyRecall['events'][0]['payload']['text']);
+            self::assertSame('2026-11-25T10:00:00.000Z', $agyRecall['events'][0]['created_at']);
+            self::assertSame('read_file', $agyRecall['events'][1]['payload']['tool_calls'][0]['name']);
+            self::assertArrayNotHasKey('thinking', $agyRecall['events'][1]['payload']);
+            self::assertSame('synthetic agy tool result fx-agy', $agyRecall['events'][2]['payload']['content']);
+            $projection = $this->stackHttpClient()->request('GET', $this->url.'/api/om/v1/sessions/'.$source.'/'.$sessionId.'/projection', ['headers' => $headers]);
+            self::assertSame(200, $projection->getStatusCode());
+            self::assertStringContainsString('synthetic observation mcp-b-2', $projection->toArray()['text']);
+            $deleted = $this->stackHttpClient()->request('DELETE', $this->url.'/api/om/v1/sessions/'.$source.'/'.$sessionId, ['headers' => $headers]);
+            self::assertSame(200, $deleted->getStatusCode());
+            self::assertTrue($deleted->toArray()['deleted']);
+            ProjectSourceFixture::assertUnchanged($beforeAgy, ProjectSourceFixture::hashTree(ProjectSourceFixture::BUILDER_ROOT.'/agy-brain'), 'AGY');
         } finally {
             $second?->disconnect();
             $first->disconnect();

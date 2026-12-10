@@ -27,6 +27,9 @@ final readonly class SessionBackfill
     public function isAvailable(Project $project): bool
     {
         foreach (MemorySourceKind::cases() as $sourceKind) {
+            if (!self::enumeratesProjectSessions($sourceKind)) {
+                continue;
+            }
             if (null !== $this->sourceRoot($project, $sourceKind)) {
                 return true;
             }
@@ -44,6 +47,9 @@ final readonly class SessionBackfill
     {
         $results = [];
         foreach (MemorySourceKind::cases() as $sourceKind) {
+            if (!self::enumeratesProjectSessions($sourceKind)) {
+                continue;
+            }
             $sourceRoot = $this->sourceRoot($project, $sourceKind);
             if (null !== $sourceRoot) {
                 $results[] = $this->queueKind($project, $sourceKind, $sourceRoot);
@@ -88,5 +94,15 @@ final readonly class SessionBackfill
         }
 
         return $this->readers->sourceRoot($sourceKind, $project->rootCanonical, $project->sessionsPath);
+    }
+
+    /**
+     * AGY stores every project's sessions flat in one brain path, so its transcripts cannot be
+     * attributed to a registration: the reader enumerates nothing (sessionIds() is always []),
+     * and AGY must never present no-op backfill availability.
+     */
+    private static function enumeratesProjectSessions(MemorySourceKind $sourceKind): bool
+    {
+        return MemorySourceKind::Agy !== $sourceKind;
     }
 }

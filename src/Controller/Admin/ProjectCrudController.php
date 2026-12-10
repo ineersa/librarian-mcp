@@ -365,6 +365,7 @@ class ProjectCrudController extends AbstractCrudController
                 match ($result->sourceKind) {
                     MemorySourceKind::ClaudeCode => 'Claude Code',
                     MemorySourceKind::Hatfield => 'Hatfield',
+                    MemorySourceKind::Agy => 'Google Antigravity',
                 },
                 $result->signals,
                 $result->queuedSessions,

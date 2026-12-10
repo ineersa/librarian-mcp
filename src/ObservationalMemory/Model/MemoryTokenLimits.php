@@ -24,6 +24,12 @@ final readonly class MemoryTokenLimits
 
     public function apply(PinnedMemorySettings $pinned, MemorySourceKind $sourceKind): PinnedMemorySettings
     {
+        if (MemorySourceKind::Agy === $sourceKind) {
+            // No per-source admin settings exist for AGY (issue 55): its jobs always run on
+            // the global env baseline instead of Hatfield or Claude Code values.
+            return $pinned->withTokenLimits($this->baseline->reflectAfterObservationTokens, $this->baseline->observationsMaxTokens);
+        }
+
         $limits = ($this->settings->current() ?? $this->defaults())->tokenLimitsFor($sourceKind);
 
         return $pinned->withTokenLimits($limits['reflectAfterObservationTokens'], $limits['observationsMaxTokens']);

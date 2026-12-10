@@ -33,6 +33,7 @@ const OM_SCHEMA_VERSIONS = [
 
 const PROJECT_SOURCE_SLUGS = ['default-om', 'custom-relative'];
 const CLAUDE_PROJECTS_DIRECTORY = 'claude-projects';
+const AGY_BRAIN_DIRECTORY = 'agy-brain';
 const CLAUDE_FIXTURE_SESSION_ID = '0f0e0d0c-0b0a-4908-8706-050403020100';
 
 $projectDir = dirname(__DIR__, 2);
@@ -48,6 +49,7 @@ if (file_exists($targetRoot)) {
     ensureFixtureOmGenerationTables($targetRoot);
     prepareBackupFixtures($targetRoot);
     prepareClaudeTranscripts($targetRoot);
+    prepareAgyTranscripts($targetRoot);
     echo "Synthetic project sources already prepared at {$targetRoot}\n";
     exit(0);
 }
@@ -77,6 +79,7 @@ prepareMemoryToolProjects($targetRoot);
 ensureFixtureOmGenerationTables($targetRoot);
 prepareBackupFixtures($targetRoot);
 prepareClaudeTranscripts($targetRoot);
+prepareAgyTranscripts($targetRoot);
 echo "Prepared synthetic project sources at {$targetRoot}\n";
 echo "Visible mount: /project-sources\n";
 echo "HATFIELD_USER_HOME=/synthetic-home -> /project-sources/context-home\n";
@@ -180,6 +183,33 @@ function prepareClaudeTranscripts(string $targetRoot): void
     ];
     writeFile(
         $directory.'/'.CLAUDE_FIXTURE_SESSION_ID.'.jsonl',
+        implode('', array_map(static fn (array $line): string => json_encode($line, \JSON_THROW_ON_ERROR)."\n", $lines)),
+    );
+}
+
+/**
+ * One flat AGY brain session (AGY_BRAIN_PATH in the browser stack), for the observe-signal path.
+ * AGY stores every project's sessions in one brain directory, so the fixture is not inside any
+ * project tree. USER_INPUT embeds injected sections the reader must strip; PLANNER_RESPONSE
+ * carries a thinking block the reader must ignore and a tool call whose GENERIC result pairs FIFO.
+ */
+function prepareAgyTranscripts(string $targetRoot): void
+{
+    $sessionDirectory = $targetRoot.'/'.AGY_BRAIN_DIRECTORY.'/'.ProjectSourceFixture::AGY_SESSION_ID.'/.system_generated/logs';
+    $lines = [
+        ['type' => 'USER_INPUT', 'created_at' => '2026-11-25T10:00:00.000Z',
+            'content' => "<USER_REQUEST>synthetic agy question fx-agy</USER_REQUEST>\n<ADDITIONAL_METADATA>{\"cwd\":\"/project-sources\"}</ADDITIONAL_METADATA>"],
+        ['type' => 'PLANNER_RESPONSE', 'created_at' => '2026-11-25T10:00:05.000Z',
+            'content' => 'Reading the fixture notes.',
+            'tool_calls' => [['name' => 'read_file', 'args' => ['path' => 'notes.md']]],
+            'thinking' => 'internal scratch text the reader ignores'],
+        ['type' => 'GENERIC', 'created_at' => '2026-11-25T10:00:06.000Z',
+            'content' => 'synthetic agy tool result fx-agy'],
+        ['type' => 'PLANNER_RESPONSE', 'created_at' => '2026-11-25T10:00:10.000Z',
+            'content' => 'Fixture notes read; done.'],
+    ];
+    writeFile(
+        $sessionDirectory.'/transcript.jsonl',
         implode('', array_map(static fn (array $line): string => json_encode($line, \JSON_THROW_ON_ERROR)."\n", $lines)),
     );
 }
