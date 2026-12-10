@@ -195,6 +195,8 @@ function prepareClaudeTranscripts(string $targetRoot): void
  */
 function prepareAgyTranscripts(string $targetRoot): void
 {
+    // A real project root with no Hatfield or Claude sources: observe attribution enables it.
+    initGitProject($targetRoot.'/projects/agy-only', 'git://librarian-fixtures/agy-only.git');
     $sessionDirectory = $targetRoot.'/'.AGY_BRAIN_DIRECTORY.'/'.ProjectSourceFixture::AGY_SESSION_ID.'/.system_generated/logs';
     $lines = [
         ['type' => 'USER_INPUT', 'created_at' => '2026-11-25T10:00:00.000Z',

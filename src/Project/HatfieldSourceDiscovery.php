@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace App\Project;
 
+use App\Entity\MemorySourceKind;
+use App\Memory\AgyTranscriptReader;
 use App\Memory\ClaudeTranscriptReader;
+use App\Repository\ProjectRepository;
 use Symfony\Component\Yaml\Exception\ParseException;
 use Symfony\Component\Yaml\Yaml;
 
 /**
  * Discovers Hatfield OM/session source locations without booting Hatfield. A project without
- * Hatfield observational memory is still ready when it has Claude Code transcripts.
+ * Hatfield observational memory can still be ready with Claude transcripts or registered AGY sessions.
  */
 final class HatfieldSourceDiscovery
 {
@@ -18,7 +21,7 @@ final class HatfieldSourceDiscovery
 
     /**
      * Failures of the project root itself; any other Hatfield prerequisite failure still
-     * leaves a project with Claude Code transcripts ready.
+     * leaves a project with Claude transcripts or registered AGY sessions ready.
      */
     private const array CLAUDE_BLOCKING_ISSUES = [
         ProjectSourceIssueCode::RootUnavailable->value,
@@ -35,6 +38,8 @@ final class HatfieldSourceDiscovery
         private readonly HatfieldPathResolver $pathResolver,
         private readonly GitOriginNormalizer $gitOriginNormalizer,
         private readonly ClaudeTranscriptReader $claudeTranscripts,
+        private readonly AgyTranscriptReader $agyTranscripts,
+        private readonly ProjectRepository $projects,
     ) {
     }
 
@@ -42,11 +47,8 @@ final class HatfieldSourceDiscovery
     {
         $hatfield = $this->discoverHatfield($projectRoot);
         $claudeTranscripts = $this->claudeTranscripts->transcriptDirectory($projectRoot);
-        if (null === $claudeTranscripts) {
-            return $hatfield;
-        }
         if ($hatfield->successful) {
-            return $hatfield->withDetails(['claudeTranscriptsPath' => $claudeTranscripts]);
+            return null === $claudeTranscripts ? $hatfield : $hatfield->withDetails(['claudeTranscriptsPath' => $claudeTranscripts]);
         }
         foreach ($hatfield->issues as $issue) {
             if (\in_array($issue['code'], self::CLAUDE_BLOCKING_ISSUES, true)) {
@@ -54,7 +56,18 @@ final class HatfieldSourceDiscovery
             }
         }
 
-        return $this->claudeOnlyResult($claudeTranscripts, $hatfield);
+        if (null !== $claudeTranscripts) {
+            return $this->transcriptOnlyResult($this->claudeTranscripts->countTranscripts($claudeTranscripts), ['claudeTranscriptsPath' => $claudeTranscripts], $hatfield);
+        }
+        $agyRoot = $this->agyTranscripts->brainDirectory();
+        if (null !== $agyRoot) {
+            $sessionCount = $this->projects->countMemorySessions($projectRoot, MemorySourceKind::Agy);
+            if ($sessionCount > 0) {
+                return $this->transcriptOnlyResult($sessionCount, ['agyBrainPath' => $agyRoot], $hatfield);
+            }
+        }
+
+        return $hatfield;
     }
 
     /**
@@ -196,10 +209,12 @@ final class HatfieldSourceDiscovery
     }
 
     /**
-     * Ready without Hatfield sources when Claude Code transcripts exist for the root. The
+     * Ready without Hatfield sources when project-attributed transcripts are available. The
      * Hatfield shortfall is kept as a diagnostic unless the project simply has no Hatfield OM.
+     *
+     * @param array<string, mixed> $details
      */
-    private function claudeOnlyResult(string $claudeTranscripts, ProjectDiscoveryResult $hatfield): ProjectDiscoveryResult
+    private function transcriptOnlyResult(int $sessionCount, array $details, ProjectDiscoveryResult $hatfield): ProjectDiscoveryResult
     {
         $issues = array_values(array_filter(
             $hatfield->issues,
@@ -212,10 +227,10 @@ final class HatfieldSourceDiscovery
             schemaVersion: null,
             observationCount: 0,
             reflectionCount: 0,
-            sessionCount: $this->claudeTranscripts->countTranscripts($claudeTranscripts),
+            sessionCount: $sessionCount,
             sourceRevision: null,
             sourceChangeCount: 0,
-            details: [...$hatfield->details, 'claudeTranscriptsPath' => $claudeTranscripts],
+            details: [...$hatfield->details, ...$details],
             issues: $issues,
         );
     }

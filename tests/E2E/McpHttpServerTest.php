@@ -10,6 +10,7 @@ use App\Index\Source\MemoryKind;
 use App\Mcp\MemoryContextResolver;
 use App\Mcp\MemoryTools;
 use App\ObservationalMemory\Ingest\MemoryObserveRequest;
+use App\ObservationalMemory\Storage\MemoryRevision;
 use App\Tests\Support\LibrarianNetworkBrowserTest;
 use App\Tests\Support\ProjectSourceBrowserHelpers;
 use App\Tests\Support\ProjectSourceFixture;
@@ -33,6 +34,9 @@ final class McpHttpServerTest extends LibrarianNetworkBrowserTest
         // Registration uses the same authentication setting as retrieval.
         $first = $this->client(0 === self::getContainer()->getParameter('app.mcp_auth_required') ? null : $token, 'mcp-a');
         $second = null;
+        $agyClient = null;
+        $projectAgy = null;
+        $beforeAgyProject = ProjectSourceFixture::hashTree(ProjectSourceFixture::builderProjectPath('agy-only'));
         $projectA = null;
         $projectB = null;
         try {
@@ -108,10 +112,12 @@ final class McpHttpServerTest extends LibrarianNetworkBrowserTest
             $otherRecall = $this->payload($second->callTool(MemoryTools::RECALL, ['id' => $other['results'][0]['id']]));
             self::assertSame('synthetic observation mcp-b-2', $otherRecall['content']);
 
-            // Exercise the AGY source through the same registered-project retrieval journey.
+            // Exercise AGY-only readiness and retrieval in the same browser journey.
+            $projectAgy = $this->registerProject('MCP AGY', ProjectSourceFixture::visibleProjectPath('agy-only'));
+            $agyClient = $this->client($token, 'agy-only');
             $headers = [
                 'Authorization' => 'Bearer '.$token,
-                MemoryContextResolver::PROJECT_HEADER => ProjectSourceFixture::visibleProjectPath('mcp-b'),
+                MemoryContextResolver::PROJECT_HEADER => ProjectSourceFixture::visibleProjectPath('agy-only'),
             ];
             $source = MemorySourceKind::Agy->value;
             $sessionId = ProjectSourceFixture::AGY_SESSION_ID;
@@ -132,6 +138,8 @@ final class McpHttpServerTest extends LibrarianNetworkBrowserTest
             $connection = self::getContainer()->get('doctrine')->getConnection();
             $agyMemoryId = hash('sha256', 'synthetic agy browser observation');
             $refs = array_map(static fn (int $seq): array => ['run_id' => $sessionId, 'seq' => $seq], range(1, ProjectSourceFixture::AGY_SESSION_END_SEQ));
+            $connection->beginTransaction();
+            MemoryRevision::bumpForProject($connection, (int) $projectAgy);
             $connection->executeStatement(
                 'INSERT INTO om_observations (memory_session_id, observation_id, boundary_key,
                     source_start_seq, source_end_seq, source_refs_json, content, content_hash,
@@ -141,12 +149,18 @@ final class McpHttpServerTest extends LibrarianNetworkBrowserTest
                     original.observer_schema_version, original.created_at
                  FROM om_observations original
                  JOIN om_sessions imported ON imported.id = original.memory_session_id
-                 JOIN om_sessions agy ON agy.project_id = imported.project_id AND agy.source_kind = ? AND agy.session_id = ?
+                 JOIN om_sessions agy ON agy.project_id = ? AND agy.source_kind = ? AND agy.session_id = ?
                  WHERE imported.project_id = ? AND imported.source_kind = ? AND original.observation_id = ?',
                 [$agyMemoryId, ProjectSourceFixture::AGY_SESSION_END_SEQ, json_encode($refs, \JSON_THROW_ON_ERROR),
-                    $source, $sessionId, (int) $projectB, MemorySourceKind::Hatfield->value, ProjectSourceFixture::memoryId(MemoryKind::Observation, 2)],
+                    (int) $projectAgy, $source, $sessionId, (int) $projectB, MemorySourceKind::Hatfield->value, ProjectSourceFixture::memoryId(MemoryKind::Observation, 2)],
             );
-            $agyRecall = $this->payload($second->callTool(MemoryTools::RECALL, ['id' => $agyMemoryId]));
+            $connection->commit();
+            $this->openProjectDetail($projectAgy);
+            $this->waitForProjectHealth(ProjectHealth::Ready);
+            $this->waitForCommittedIndex(1);
+            $agySearch = $this->payload($agyClient->callTool(MemoryTools::SEARCH, ['query' => 'synthetic']));
+            self::assertSame([$agyMemoryId], array_column($agySearch['results'], 'id'));
+            $agyRecall = $this->payload($agyClient->callTool(MemoryTools::RECALL, ['id' => $agyMemoryId]));
             self::assertSame($sessionId, $agyRecall['session_id']);
             self::assertSame([1, 2, 3, 4], array_column($agyRecall['events'], 'seq'));
             self::assertSame('synthetic agy question fx-agy', $agyRecall['events'][0]['payload']['text']);
@@ -162,8 +176,13 @@ final class McpHttpServerTest extends LibrarianNetworkBrowserTest
             self::assertTrue($deleted->toArray()['deleted']);
             ProjectSourceFixture::assertUnchanged($beforeAgy, ProjectSourceFixture::hashTree(ProjectSourceFixture::BUILDER_ROOT.'/agy-brain'), 'AGY');
         } finally {
+            $agyClient?->disconnect();
             $second?->disconnect();
             $first->disconnect();
+            if (null !== $projectAgy) {
+                $this->deleteRecord('/admin/projects/'.$projectAgy);
+            }
+            ProjectSourceFixture::assertUnchanged($beforeAgyProject, ProjectSourceFixture::hashTree(ProjectSourceFixture::builderProjectPath('agy-only')), 'AGY-only project');
             if (null !== $projectB) {
                 $this->deleteRecord('/admin/projects/'.$projectB);
             }

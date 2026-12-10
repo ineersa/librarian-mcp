@@ -124,5 +124,7 @@ so its `end_seq` agrees with Librarian's physical-line numbering. Recall preserv
 any truncation already present in `transcript.jsonl`.
 
 The brain directory is shared across projects, so AGY is never enumerated by
-project backfill. AGY uses the existing global OM token-limit environment defaults,
+project backfill. An observe signal for a non-ready project queues discovery; a readable
+brain root plus explicitly registered AGY sessions makes an AGY-only project ready,
+subject to the existing project-root/Git checks. AGY uses the existing global OM token-limit environment defaults,
 not the separate Hatfield or Claude admin controls.
